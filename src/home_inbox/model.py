@@ -10,7 +10,8 @@ from home_inbox.items import SourceError
 from home_inbox.outside import Post
 from home_inbox.speech import shorten, speakable
 
-MODEL_NAME = "glimmer"
+MODEL_NAME = "local"
+"""Any name will do: the server answers with the model it has loaded."""
 MOST_TOKENS = 1500
 """Thinking counts too. At low effort a short answer takes 70 to 150 tokens, 3 to 5 seconds."""
 
