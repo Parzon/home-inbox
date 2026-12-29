@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from home_inbox.config import IDEAS, READING_LIST, Rule
-from home_inbox.filing import add_to_reading_list, file_attachment, file_note
+from home_inbox.filing import add_to_reading_list, file_attachment, file_note, file_recording
 from home_inbox.ideas import save_idea
 from home_inbox.items import Item, PermanentError
 from home_inbox.router import find_route
@@ -26,6 +26,7 @@ class Places:
     notes: Path
     ideas: Path
     reading_list: Path
+    recordings: Path = Path("recordings")
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,7 @@ class Processor:
           text, link   the content as UTF-8 text
           audio        what `transcribe` makes of the content and the item's `content_type`
           image, file  has no text
+          recording    has no text, goes to `places.recordings` by `file_recording`, and no rule changes that
 
         `find_route` with that text ("" for an image or a file) says where it belongs: an idea is written with
         `save_idea` for the time `received_at`, something to read with `add_to_reading_list`, a note with `file_note`
@@ -68,6 +70,8 @@ class Processor:
         passed on.
         """
         content = self._read_body(item)
+        if item.kind == "recording":
+            return str(file_recording(self.places.recordings, item, content))
         route = find_route(self.rules, item.kind, self._text_of(item, content))
         if item.kind in ("image", "file"):
             return str(file_attachment(route.folder or self.places.notes, item, content))

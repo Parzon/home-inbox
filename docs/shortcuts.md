@@ -67,6 +67,14 @@ Begin with "Idea", a short pause, and then the idea, and it goes to the idea box
 
 *Traps.* Without a connection the recording is lost with this shortcut, because it is only sent. For something important on the road, put **Save File** (On My iPhone, folder Shortcuts, **Ask Where to Save** off) between steps 2 and 3. If you record other people, ask them first.
 
+## 2b. Meeting
+Everybody who can be heard has to agree before you record. Record with Voice Memos (Settings, Apps, Voice Memos, Audio Quality: **Compressed**, or an hour can be too large).
+1. **+**, name it `Meeting`, turn on **Show in Share Sheet**, types: only **Media** and **Files**.
+2. **Call the server**: URL `ADDRESS/in/recording`, method **POST**, Request Body **File**, File: **Shortcut Input**.
+3. **Show Notification**: `Saved. Say: make notes from the last recording.`
+
+The file is in two places on the server: `~/home-inbox/recordings/` and the store of the inbox (`data/items/ID.body`). To delete it for good, delete both.
+
 ## 3. Ask Home
 1. **+**, name it `Ask Home`. The name is what you say to Siri.
 2. Add **Dictate Text**. Stop Listening: **After Pause**. Choose your language.

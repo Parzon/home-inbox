@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-KINDS = ("text", "link", "audio", "image", "file")
+KINDS = ("text", "link", "audio", "image", "file", "recording")
+"""audio is a voice note and becomes text; a recording is a meeting or a call and is only kept, for `meeting-notes`."""
 
 WAITING = "waiting"
 DONE = "done"

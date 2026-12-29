@@ -18,6 +18,7 @@ MOST_BYTES = {
     "text": MEBIBYTE,
     "link": 16 * 1024,
     "audio": 100 * MEBIBYTE,
+    "recording": 100 * MEBIBYTE,
     "image": 50 * MEBIBYTE,
     "file": 100 * MEBIBYTE,
 }

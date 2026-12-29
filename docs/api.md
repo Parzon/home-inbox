@@ -30,7 +30,8 @@ They are checked in this order: 403, `/health`, 401, 429, 404, 405, 411, 413, an
 |---|---|---|
 | `text` | JSON `{"text": "idea: a lamp that follows the sun"}` | 1 MiB |
 | `link` | JSON `{"url": "https://site.example/article", "name": "Its title"}`, `name` may be left out | 16 KiB |
-| `audio` | The file itself | 100 MiB |
+| `audio` | The file itself, a voice note: it becomes text | 100 MiB |
+| `recording` | The file itself, a meeting or a call: it is only kept, nothing is transcribed | 100 MiB |
 | `image` | The file itself | 50 MiB |
 | `file` | The file itself | 100 MiB |
 
