@@ -4,14 +4,15 @@ An attempt is counted, and the time of the next one set, before the work begins.
 runs out of attempts like any other, and after a power cut the worker simply starts again.
 """
 
+import fcntl
 import logging
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from home_inbox.items import Item
+from home_inbox.items import DONE, NOT_CONFIGURED, PARKED, WAITING, Item, PermanentError, TemporaryError
 from home_inbox.store import Store
 
 MOST_ATTEMPTS = 10
@@ -41,7 +42,9 @@ def retry_delay(attempts: int, jitter: float) -> timedelta:
     further one, at most LONGEST_DELAY; then lengthened by the share MOST_JITTER * `jitter`. `jitter` is from 0 to 1,
     so that items that failed together do not all come back together.
     """
-    raise NotImplementedError
+    doublings = min(max(attempts - 1, 0), 9)
+    base = min(FIRST_DELAY * (2**doublings), LONGEST_DELAY)
+    return base * (1.0 + MOST_JITTER * jitter)
 
 
 def work_once(
@@ -83,7 +86,121 @@ def work_once(
     store itself ends the round and is passed on. A KeyboardInterrupt or SystemExit passes through and leaves the
     item as it was written before the work began.
     """
-    raise NotImplementedError
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("ab") as lock_file:
+        try:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise AnotherWorkerError("another worker holds the lock") from error
+        done = 0
+        retried = 0
+        parked = 0
+        not_configured = 0
+        for item in store.items():
+            if not _is_due(item, now):
+                continue
+            outcome = _process_one(store, item, process, missing_engine, now=now, jitter=jitter)
+            done += outcome.done
+            retried += outcome.retried
+            parked += outcome.parked
+            not_configured += outcome.not_configured
+        return WorkReport(done=done, retried=retried, parked=parked, not_configured=not_configured)
+
+
+def _is_due(item: Item, now: Callable[[], datetime]) -> bool:
+    if item.state not in (WAITING, NOT_CONFIGURED):
+        return False
+    if item.next_try_at is None:
+        return True
+    return item.next_try_at <= now()
+
+
+def _update_or_skip(store: Store, item: Item) -> bool:
+    try:
+        store.update(item)
+    except KeyError:
+        return False
+    return True
+
+
+def _outcome_if_written(store: Store, item: Item, report: WorkReport) -> WorkReport:
+    if not _update_or_skip(store, item):
+        return WorkReport()
+    return report
+
+
+def _process_one(
+    store: Store,
+    item: Item,
+    process: Callable[[Item], str],
+    missing_engine: Callable[[Item], str | None],
+    *,
+    now: Callable[[], datetime],
+    jitter: Callable[[], float],
+) -> WorkReport:
+    missing = missing_engine(item)
+    if missing is not None:
+        if item.state == NOT_CONFIGURED and item.reason == missing:
+            return WorkReport(not_configured=1)
+        changed = replace(item, state=NOT_CONFIGURED, reason=missing, next_try_at=None)
+        return _outcome_if_written(store, changed, WorkReport(not_configured=1))
+    if item.attempts >= MOST_ATTEMPTS:
+        changed = replace(
+            item, state=PARKED, reason=f"cut off after {MOST_ATTEMPTS} attempts", next_try_at=None
+        )
+        return _outcome_if_written(store, changed, WorkReport(parked=1))
+    attempted = replace(
+        item,
+        state=WAITING,
+        attempts=item.attempts + 1,
+        next_try_at=now() + retry_delay(item.attempts + 1, jitter()),
+    )
+    if not _update_or_skip(store, attempted):
+        return WorkReport()
+    return _process_attempted(store, attempted, process, now=now, jitter=jitter)
+
+
+def _process_attempted(
+    store: Store,
+    attempted: Item,
+    process: Callable[[Item], str],
+    *,
+    now: Callable[[], datetime],
+    jitter: Callable[[], float],
+) -> WorkReport:
+    try:
+        result = process(attempted)
+    except (TemporaryError, OSError) as error:
+        return _temporary_outcome(store, attempted, error, now=now, jitter=jitter)
+    except PermanentError as error:
+        changed = replace(attempted, state=PARKED, reason=str(error), next_try_at=None)
+        return _outcome_if_written(store, changed, WorkReport(parked=1))
+    except Exception as error:
+        log.exception("process failed for an item")
+        changed = replace(attempted, state=PARKED, reason=type(error).__name__, next_try_at=None)
+        return _outcome_if_written(store, changed, WorkReport(parked=1))
+    changed = replace(attempted, state=DONE, result=result, reason="", next_try_at=None)
+    return _outcome_if_written(store, changed, WorkReport(done=1))
+
+
+def _temporary_outcome(
+    store: Store,
+    attempted: Item,
+    error: Exception,
+    *,
+    now: Callable[[], datetime],
+    jitter: Callable[[], float],
+) -> WorkReport:
+    if attempted.attempts >= MOST_ATTEMPTS:
+        changed = replace(attempted, state=PARKED, reason=str(error), next_try_at=None)
+        return _outcome_if_written(store, changed, WorkReport(parked=1))
+    changed = replace(
+        attempted,
+        state=WAITING,
+        reason=str(error),
+        next_try_at=now() + retry_delay(attempted.attempts, jitter()),
+    )
+    return _outcome_if_written(store, changed, WorkReport(retried=1))
 
 
 def run_worker(
@@ -101,4 +218,12 @@ def run_worker(
     An Exception from `work` does not end the loop: it is logged, AnotherWorkerError as one line at the level INFO and
     everything else with its traceback, and the loop goes on as after any other call.
     """
-    raise NotImplementedError
+    while not stop.is_set():
+        wake.clear()
+        try:
+            work()
+        except AnotherWorkerError:
+            log.info("another worker holds the lock")
+        except Exception:
+            log.exception("work failed")
+        wake.wait(pause_seconds)
