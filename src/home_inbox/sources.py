@@ -67,7 +67,7 @@ def read_briefing(outbox: Path, today: date) -> BriefingNews:
             {"title": "A small tutor", "url": "https://a.example/1", "source": "arxiv", "summary": "...",
              "reason": "...", "score": 21.5}]}
 
-    `day` comes from the name of the folder. `titles` are the TOP_TITLES titles with the highest `score`; equal scores
+    `day` comes from the name of the folder. `titles` are the TOP_TITLES titles with the highest `score`, unchanged; equal scores
     keep the order of the file, and items whose score is not a finite number (true and false are none) come after all
     others in the order of the file. Items that are not objects, or without a title that is text and not blank, are
     left out.

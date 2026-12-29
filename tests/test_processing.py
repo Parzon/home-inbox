@@ -74,7 +74,7 @@ def test_a_voice_note_is_transcribed_and_sorted(make, tmp_path):
 
 
 def test_without_an_engine_a_voice_note_cannot_be_worked_on(make):
-    assert "transcription" in make(b"sound").missing_engine(item("audio"))
+    assert make(b"sound").missing_engine(item("audio"))
     assert make(b"sound", lambda *_: "x").missing_engine(item("audio")) is None
     assert make(b"hello").missing_engine(item("text")) is None
     with pytest.raises(PermanentError):

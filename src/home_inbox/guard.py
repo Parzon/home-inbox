@@ -58,7 +58,7 @@ def check_size(headers: Mapping[str, str], most_bytes: int) -> Refusal | None:
     """None when the body announced by `headers` may be read, else the first of these that applies:
 
     411  "transfer-encoding" is present, or "content-length" is absent or not made of the digits 0 to 9 only
-    413  "content-length" is more than `most_bytes`; the error says how many bytes are allowed
+    413  "content-length" is more than `most_bytes`; the error has that number in plain digits
 
     A length of 0 is fine here. Leading zeros do not count, and a number with thousands of digits is too large, not an
     error. `headers` as in `check_source`.

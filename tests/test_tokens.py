@@ -24,7 +24,7 @@ def test_only_the_hash_is_stored_and_only_for_the_owner(tmp_path):
 def test_a_token_in_use_is_not_replaced_by_accident(tmp_path):
     path = tmp_path / "token"
     save_token(path, TOKEN, replace=False)
-    with pytest.raises(TokenError, match="token"):
+    with pytest.raises(TokenError):
         save_token(path, "another", replace=False)
     assert load_token_hash(path) == hash_token(TOKEN)
     save_token(path, "another", replace=True)

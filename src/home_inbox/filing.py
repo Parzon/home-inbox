@@ -82,7 +82,8 @@ def first_link(text: str) -> str | None:
 
 
 def add_to_reading_list(path: Path, item: Item, text: str) -> None:
-    """Add one line for `item` to the reading list at `path`, unless a line with its id is there.
+    """Add one line for `item` to the reading list at `path`, unless a line with its id is there: then the
+    file is not touched.
 
     The file has one JSON object per line, for The Briefing to read:
 

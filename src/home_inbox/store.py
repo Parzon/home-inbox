@@ -1,7 +1,7 @@
 """The items that were sent: one body and one record for each, in one folder. The only writer of these files.
 
-`ID.body` holds the content and `ID.json` the record. The body is written first and the record last, both flushed to
-the disk, so a record that is there always has its whole body, and a cut in the middle leaves nothing that is listed.
+`ID.body` holds the content and `ID.json` the record as `item_to_json` writes it. The body is written first and the
+record last, both with `write_atomically`, so a record that is there always has its whole body, and a cut in the middle leaves nothing that is listed.
 """
 
 import logging
@@ -50,8 +50,8 @@ class Store:
         raise NotImplementedError
 
     def get(self, item_id: str) -> Item | None:
-        """The item with this id. None when there is none, when its record is damaged, and for anything that does not
-        match ITEM_ID, such as "../x"."""
+        """The item with this id. None when there is none, when its record is damaged or holds another id, and for
+        anything that does not match ITEM_ID, such as "../x"."""
         raise NotImplementedError
 
     def read_body(self, item_id: str) -> bytes:
