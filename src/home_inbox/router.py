@@ -59,11 +59,15 @@ def split_first_word(text: str, marks: str) -> tuple[str, str] | None:
 
 
 def speaks_of(text: str, word: str) -> bool:
-    """Whether a transcript begins with `word`, with or without a pause after it, and after nothing but LEAD_INS."""
-    for spoken in text.split():
+    """Whether a transcript begins with `word`, with or without a pause after it, and after nothing but LEAD_INS.
+
+    False when nothing follows the word.
+    """
+    words = text.split()
+    for place, spoken in enumerate(words):
         bare = spoken.strip(".,:;!?-<>\"'").casefold()
         if bare == word.casefold():
-            return True
+            return place + 1 < len(words)
         if bare not in LEAD_INS:
             return False
     return False
