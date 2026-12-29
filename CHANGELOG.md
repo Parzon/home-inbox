@@ -1,9 +1,5 @@
 # Changelog
 
-What changed for someone using this. Newest first.
-
-## Unreleased
-- Send text, links, voice notes, pictures and files; they are saved first and sorted afterwards.
-- Ask the local model a question and hear the answer, now or later.
-- Hear the day: night queues, briefing, ideas.
-- Project created.
+## 0.1.0, 2026-12-29
+- The server side: takes text, links, voice notes, pictures and files; files them as notes, ideas or reading; answers questions with the local model; tells the day.
+- Voice notes become text with any program on the same machine.

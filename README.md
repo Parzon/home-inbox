@@ -2,7 +2,7 @@
 
 One private door on your own server that your iPhone and Macs can throw things into and get short answers from.
 
-**Status:** being built. The contracts, the tests and the documents are there; the modules are filled in one by one. Voice notes are kept but not transcribed yet.
+**Status:** the server side runs on one machine since 29 December 2026. The iPhone Shortcuts are written down but not tried on a phone yet. Most modules were written by a local 30B model from the contracts and tests in this repository.
 
 ## What it does
 - **Send** a link, a text, a voice note, a picture or a file from the share sheet. It is checked, written to disk and confirmed with an id. Sorting comes afterwards: "idea: ..." goes to the idea box, links and "read: ..." to a reading list, everything else becomes a note.
