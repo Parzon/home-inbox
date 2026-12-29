@@ -75,7 +75,9 @@ class Paths:
 
 @dataclass(frozen=True)
 class Config:
-    """Checked settings. `rules` keep the order of the file."""
+    """Checked settings. `rules` keep the order of the file. `transcribe` is a program with its arguments, see
+    `transcriber`; empty means that voice notes wait.
+    """
 
     port: int
     time_zone: ZoneInfo
@@ -83,6 +85,7 @@ class Config:
     model_url: str
     paths: Paths
     rules: tuple[Rule, ...]
+    transcribe: tuple[str, ...] = ()
 
 
 def _resolve_path(value: str, *, home: Path, folder: Path) -> Path:
@@ -276,10 +279,24 @@ def _parse_rules(raw: Any, problems: list[str], *, home: Path, folder: Path) -> 
     )
 
 
+def _parse_speech(raw: Any, problems: list[str], *, home: Path, folder: Path) -> tuple[str, ...]:
+    if not isinstance(raw, dict):
+        problems.append("speech: must be a table")
+        return ()
+    problems.extend(f"speech.{key}: unknown key" for key in raw if key != "transcribe")
+    if "transcribe" not in raw:
+        return ()
+    command = raw["transcribe"]
+    if not isinstance(command, list) or not command or any(not isinstance(x, str) or not x for x in command):
+        problems.append("speech.transcribe: must be a list of non-empty strings, the program first")
+        return ()
+    return (str(_resolve_path(command[0], home=home, folder=folder)), *command[1:])
+
+
 def parse_config(text: str, *, home: Path, folder: Path) -> Config:
     """Check the text of a settings file and return it with defaults filled in.
 
-    The file has three optional parts: a [server] table, a [paths] table, and any number of [[rule]] tables.
+    The file has four optional parts: the tables [server], [paths] and [speech], and any number of [[rule]] tables.
     An empty text is valid: all defaults and no rules.
 
     [server]
@@ -290,6 +307,8 @@ def parse_config(text: str, *, home: Path, folder: Path) -> Config:
     [paths]
       the keys of DEFAULT_PATHS, each a string that is not empty. "~" alone or "~/..." starts at `home`; any other
       relative path starts at `folder` (the folder that holds the file).
+    [speech]
+      transcribe   a list of non-empty strings: the program, a path as in [paths], then its arguments; default empty
     [[rule]]
       to      required, one of DESTINATIONS
       kind    one of KINDS
@@ -318,17 +337,24 @@ def parse_config(text: str, *, home: Path, folder: Path) -> Config:
         raise ConfigError([f"inbox: not valid TOML: {error}"]) from error
     problems: list[str] = []
     for key in data:
-        if key not in ("server", "paths", "rule"):
+        if key not in ("server", "paths", "speech", "rule"):
             problems.append(f"{key}: unknown key")
     port, time_zone, extra_hosts, model_url = _parse_server(data.get("server", {}), problems)
     paths = _parse_paths(data.get("paths", {}), problems, home=home, folder=folder)
     rules: tuple[Rule, ...] = ()
     if "rule" in data:
         rules = _parse_rules(data["rule"], problems, home=home, folder=folder)
+    transcribe = _parse_speech(data.get("speech", {}), problems, home=home, folder=folder)
     if problems:
         raise ConfigError(problems)
     return Config(
-        port=port, time_zone=time_zone, extra_hosts=extra_hosts, model_url=model_url, paths=paths, rules=rules
+        port=port,
+        time_zone=time_zone,
+        extra_hosts=extra_hosts,
+        model_url=model_url,
+        paths=paths,
+        rules=rules,
+        transcribe=transcribe,
     )
 
 
