@@ -11,8 +11,12 @@ A file looks like this. Claude or the owner changes `status` later, by hand:
     the text, exactly as it was sent
 """
 
-from datetime import datetime
+import hashlib
+from datetime import UTC, datetime
 from pathlib import Path
+
+from home_inbox.files import create_once
+from home_inbox.items import SourceError, iso_time, parse_time
 
 STATUSES = ("open", "taken", "done", "rejected")
 
@@ -29,7 +33,11 @@ def save_idea(folder: Path, text: str, created: datetime) -> Path:
     owner may have changed its status. `text` is not blank and can be written as UTF-8, `created` is timezone-aware.
     An OSError is passed on, and leaves no file.
     """
-    raise NotImplementedError
+    idea_id = _name(created, text)
+    path = folder / f"{idea_id}.md"
+    content = f"---\nid: {idea_id}\nstatus: open\ncreated: {iso_time(created)}\n---\n\n{text}".encode()
+    create_once(path, content)
+    return path
 
 
 def is_open_idea(content: bytes) -> bool:
@@ -43,7 +51,24 @@ def is_open_idea(content: bytes) -> bool:
     `status` is compared without regard to capitals. An absent status, or one that is not in STATUSES, counts as
     "open": a typing mistake must not make an idea disappear.
     """
-    raise NotImplementedError
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    lines = _lines(text)
+    if lines[0] != "---":
+        return False
+    header = _header(lines)
+    if header is None or not header.get("id"):
+        return False
+    created = header.get("created")
+    if created is None:
+        return False
+    try:
+        parse_time(created)
+    except ValueError:
+        return False
+    return header.get("status", "").lower() not in ("taken", "done", "rejected")
 
 
 def count_open_ideas(folder: Path) -> int:
@@ -51,4 +76,46 @@ def count_open_ideas(folder: Path) -> int:
 
     A file that disappears meanwhile does not count. Raises SourceError when the folder or a file cannot be read.
     """
-    raise NotImplementedError
+    try:
+        entries = list(folder.iterdir())
+    except FileNotFoundError:
+        return 0
+    except OSError as error:
+        raise SourceError(f"{folder}: cannot be read") from error
+    count = 0
+    for entry in entries:
+        if not entry.name.endswith(".md") or not entry.is_file():
+            continue
+        try:
+            content = entry.read_bytes()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            raise SourceError(f"{entry}: cannot be read") from error
+        if is_open_idea(content):
+            count += 1
+    return count
+
+
+def _name(created: datetime, text: str) -> str:
+    if created.tzinfo is None or created.utcoffset() is None:
+        raise ValueError(f"a time without a time zone: {created.isoformat()}")
+    moment = created.astimezone(UTC).replace(microsecond=0)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return f"{moment.strftime('%Y%m%d-%H%M%S')}-{digest[:8]}"
+
+
+def _lines(text: str) -> list[str]:
+    return [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
+
+
+def _header(lines: list[str]) -> dict[str, str] | None:
+    header: dict[str, str] = {}
+    for line in lines[1:]:
+        if line == "---":
+            return header
+        if ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        header[key.strip()] = value.strip()
+    return None
