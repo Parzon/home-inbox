@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from home_inbox.config import Rule
+from home_inbox.config import NOTES, Rule
 
 TYPED_MARKS = ":"
 SPOKEN_MARKS = ":,."
@@ -34,7 +34,23 @@ def split_first_word(text: str, marks: str) -> tuple[str, str] | None:
         split_first_word("two words: x", ":")     gives None
         split_first_word("Idea, a lamp.", ":,.")  gives ("Idea", "a lamp.")
     """
-    raise NotImplementedError
+    start = 0
+    while start < len(text) and text[start].isspace():
+        start += 1
+    end = start
+    while end < len(text) and not text[end].isspace() and text[end] not in marks:
+        end += 1
+    if end == start:
+        return None
+    position = end
+    while position < len(text) and text[position].isspace():
+        position += 1
+    if position >= len(text) or text[position] not in marks:
+        return None
+    rest = text[position + 1 :].strip()
+    if not rest:
+        return None
+    return text[start:end], rest
 
 
 def find_route(rules: Sequence[Rule], kind: str, text: str) -> Route:
@@ -48,4 +64,14 @@ def find_route(rules: Sequence[Rule], kind: str, text: str) -> Route:
     When the rule has a word, the Route's text is what follows the mark; otherwise it is `text` unchanged. Without a
     fitting rule the route is NOTES, with `text` unchanged and no folder.
     """
-    raise NotImplementedError
+    marks = SPOKEN_MARKS if kind == "audio" else TYPED_MARKS
+    parts = split_first_word(text, marks)
+    for rule in rules:
+        if rule.kind is not None and rule.kind != kind:
+            continue
+        if rule.word is None:
+            return Route(rule.to, text, rule.folder)
+        if parts is None or rule.word.casefold() != parts[0].casefold():
+            continue
+        return Route(rule.to, parts[1], rule.folder)
+    return Route(NOTES, text)
