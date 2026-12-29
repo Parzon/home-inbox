@@ -7,11 +7,28 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from home_inbox.sources import BriefingNews, QueueNews
+from home_inbox.speech import SENTENCE_ENDS, shorten, speakable
 
 MOST_QUEUES = 3
 MOST_TITLE_CHARACTERS = 120
 NEWS_FOR = timedelta(hours=24)
 log = logging.getLogger(__name__)
+
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_MONTHS = (
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+)
 
 
 @dataclass(frozen=True)
@@ -40,7 +57,12 @@ class DaySources:
 
 def days_ago(day: date, today: date) -> str:
     """ "today", "yesterday" or "3 days ago". A day after `today` counts as today."""
-    raise NotImplementedError
+    difference = (today - day).days
+    if difference <= 0:
+        return "today"
+    if difference == 1:
+        return "yesterday"
+    return f"{difference} days ago"
 
 
 def compose_today(sources: DaySources, *, now: datetime, time_zone: ZoneInfo) -> str:
@@ -72,4 +94,111 @@ def compose_today(sources: DaySources, *, now: datetime, time_zone: ZoneInfo) ->
 
     Names of queues are made `speakable` too. Each source is asked once. `now` is timezone-aware.
     """
-    raise NotImplementedError
+    local_now = now.astimezone(time_zone)
+    local_day = local_now.date()
+    lines = [
+        _greeting_line(local_now),
+        _queues_line(sources, now=now, time_zone=time_zone, local_day=local_day),
+        _briefing_line(sources, local_day=local_day),
+        _ideas_line(sources),
+    ]
+    inbox_line = _inbox_line(sources)
+    if inbox_line is not None:
+        lines.append(inbox_line)
+    return "\n".join(lines)
+
+
+def _greeting_line(local_now: datetime) -> str:
+    if local_now.hour < 12:
+        greeting = "Good morning"
+    elif local_now.hour < 18:
+        greeting = "Good afternoon"
+    else:
+        greeting = "Good evening"
+    weekday = _WEEKDAYS[local_now.weekday()]
+    month = _MONTHS[local_now.month - 1]
+    return f"{greeting}. It is {weekday}, {local_now.day} {month}."
+
+
+def _queues_line(sources: DaySources, *, now: datetime, time_zone: ZoneInfo, local_day: date) -> str:
+    try:
+        queues = tuple(sources.queues())
+        fresh = [
+            queue
+            for queue in queues
+            if queue.last_event_at is not None and now - queue.last_event_at <= NEWS_FOR
+        ]
+        if fresh:
+            return "Night queues: " + " ".join(_queue_sentence(queue) for queue in fresh[:MOST_QUEUES])
+        events = [queue.last_event_at for queue in queues if queue.last_event_at is not None]
+        if not events:
+            return "Night queues: nothing has run yet."
+        newest_day = max(events).astimezone(time_zone).date()
+        return f"Night queues: nothing new, the last event was {days_ago(newest_day, local_day)}."
+    except Exception as error:  # noqa: BLE001 -- one failing source must not take the other lines away
+        log.warning("queues source failed: %s", error, exc_info=True)
+        return "Night queues: not available."
+
+
+def _queue_sentence(queue: QueueNews) -> str:
+    sentence = f"{speakable(queue.name)}, {queue.done} of {queue.total} tasks done"
+    if queue.blocked:
+        sentence += f", {queue.blocked} blocked"
+    return sentence + "."
+
+
+def _briefing_line(sources: DaySources, *, local_day: date) -> str:
+    try:
+        briefing = sources.briefing(local_day)
+        prefix = _briefing_prefix(briefing, local_day)
+        titles = [
+            title for title in (_title_sentence(title) for title in briefing.titles) if title is not None
+        ]
+        if not titles:
+            return f"{prefix}nothing to report."
+        return prefix + " ".join(titles)
+    except Exception as error:  # noqa: BLE001 -- one failing source must not take the other lines away
+        log.warning("briefing source failed: %s", error, exc_info=True)
+        return "Briefing: not available."
+
+
+def _briefing_prefix(briefing: BriefingNews, local_day: date) -> str:
+    if briefing.day < local_day:
+        return f"Briefing from {days_ago(briefing.day, local_day)}: "
+    return "Briefing: "
+
+
+def _title_sentence(title: str) -> str | None:
+    spoken = speakable(title)
+    if not spoken:
+        return None
+    shortened = shorten(spoken, MOST_TITLE_CHARACTERS)
+    if not shortened:
+        return None
+    if shortened[-1] not in SENTENCE_ENDS and shortened[-1] != "…":
+        shortened += "."
+    return shortened
+
+
+def _ideas_line(sources: DaySources) -> str:
+    try:
+        return f"Ideas: {sources.open_ideas()} open."
+    except Exception as error:  # noqa: BLE001 -- one failing source must not take the other lines away
+        log.warning("ideas source failed: %s", error, exc_info=True)
+        return "Ideas: not available."
+
+
+def _inbox_line(sources: DaySources) -> str | None:
+    try:
+        news = sources.inbox()
+        parts: list[str] = []
+        if news.parked:
+            parts.append(f"{news.parked} parked")
+        if news.not_configured:
+            parts.append(f"{news.not_configured} waiting for a transcription engine")
+        if not parts:
+            return None
+        return f"Inbox: {', '.join(parts)}."
+    except Exception as error:  # noqa: BLE001 -- one failing source must not take the other lines away
+        log.warning("inbox source failed: %s", error, exc_info=True)
+        return "Inbox: not available."

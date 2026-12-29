@@ -4,15 +4,22 @@
 127.0.0.1 only.
 """
 
+import contextlib
+import json
 import logging
+import sys
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, cast
+from urllib.parse import parse_qs, unquote
 
-from home_inbox.desk import Reply
-from home_inbox.guard import RateLimit
+from home_inbox.desk import THINKING, BusyError, Reply
+from home_inbox.guard import MOST_BYTES, MOST_QUESTION_BYTES, RateLimit, check_size, check_source
+from home_inbox.intake import SubmissionError, clean_name, read_question, read_submission
 from home_inbox.store import Saved
+from home_inbox.tokens import is_right_token
 
 ADDRESS = "127.0.0.1"
 SOCKET_TIMEOUT_SECONDS = 20
@@ -64,6 +71,196 @@ class Answer:
     headers: tuple[tuple[str, str], ...] = ()
 
 
+def _error(status: int, error: str, headers: tuple[tuple[str, str], ...] = ()) -> Answer:
+    return _json_answer(status, {"error": error}, headers)
+
+
+def _json_answer(
+    status: int, payload: Mapping[str, Any], headers: tuple[tuple[str, str], ...] = ()
+) -> Answer:
+    body = json.dumps(payload, ensure_ascii=True).encode("utf-8")
+    return Answer(status, JSON_TYPE, body, headers)
+
+
+def _text_answer(status: int, text: str) -> Answer:
+    return Answer(status, TEXT_TYPE, text.encode("utf-8", errors="replace"))
+
+
+def _in_kind(path: str) -> str | None:
+    if not path.startswith("/in/"):
+        return None
+    kind = path[4:]
+    if kind in MOST_BYTES:
+        return kind
+    return None
+
+
+def _answer_id(path: str) -> str | None:
+    if not path.startswith("/answers/"):
+        return None
+    raw_id = path[len("/answers/") :]
+    if not raw_id or "/" in raw_id:
+        return None
+    decoded = unquote(raw_id)
+    if not decoded or "/" in decoded:
+        return None
+    return decoded
+
+
+def _allowed_methods(path: str) -> str | None:
+    if path in ("/health", "/today"):
+        return "GET, HEAD"
+    if path == "/ask":
+        return "POST"
+    if _in_kind(path) is not None:
+        return "POST"
+    if _answer_id(path) is not None:
+        return "GET, HEAD"
+    return None
+
+
+def _method_allowed(method: str, allow: str) -> bool:
+    if allow == "POST":
+        return method == "POST"
+    return method in ("GET", "HEAD")
+
+
+def _first_query_name(query: str) -> str:
+    values = parse_qs(query, keep_blank_values=True, max_num_fields=None).get("name")
+    if not values:
+        return ""
+    return values[0]
+
+
+def _read_announced_body(
+    headers: Mapping[str, str], read_body: Callable[[int], bytes]
+) -> tuple[bytes | None, Answer | None]:
+    size = int(headers["content-length"])
+    try:
+        body = read_body(size)
+    except TimeoutError:
+        return None, _error(408, "the body stopped arriving")
+    if len(body) < size:
+        return None, _error(400, "the body is shorter than announced")
+    return body, None
+
+
+def _in_answer(
+    parts: Parts,
+    kind: str,
+    query: str,
+    headers: Mapping[str, str],
+    read_body: Callable[[int], bytes],
+) -> Answer:
+    refusal = check_size(headers, MOST_BYTES[kind])
+    if refusal is not None:
+        return _error(refusal.status, refusal.error)
+    body, error = _read_announced_body(headers, read_body)
+    if error is not None:
+        return error
+    if body is None:
+        return _error(400, "the body is shorter than announced")
+    try:
+        submission = read_submission(kind, body, _first_query_name(query))
+    except SubmissionError as error:
+        return _error(400, str(error))
+    saved = parts.save(
+        kind,
+        submission.content,
+        submission.name,
+        clean_name(headers.get("content-type", "")),
+    )
+    log.info("kept item %s of kind %s, %d bytes", saved.item.id, kind, saved.item.size)
+    return _json_answer(202, {"id": saved.item.id, "state": saved.item.state, "new": saved.is_new})
+
+
+def _ask_answer(parts: Parts, headers: Mapping[str, str], read_body: Callable[[int], bytes]) -> Answer:
+    refusal = check_size(headers, MOST_QUESTION_BYTES)
+    if refusal is not None:
+        return _error(refusal.status, refusal.error)
+    body, error = _read_announced_body(headers, read_body)
+    if error is not None:
+        return error
+    if body is None:
+        return _error(400, "the body is shorter than announced")
+    try:
+        question = read_question(body)
+    except SubmissionError as error:
+        return _error(400, str(error))
+    try:
+        reply = parts.ask(question)
+    except BusyError as error:
+        return _error(503, str(error))
+    status = 202 if reply.state == THINKING else 200
+    return _json_answer(status, {"id": reply.id, "state": reply.state, "text": reply.text})
+
+
+def _answers_answer(parts: Parts, path: str) -> Answer:
+    reply_id = _answer_id(path)
+    if reply_id is None:
+        return _error(404, "not found")
+    reply = parts.find_reply(reply_id)
+    if reply is None:
+        return _error(404, "not found")
+    return _json_answer(200, {"id": reply.id, "state": reply.state, "text": reply.text})
+
+
+def _today_answer(parts: Parts) -> Answer:
+    return _text_answer(200, parts.today())
+
+
+def _dispatch(
+    parts: Parts,
+    path: str,
+    query: str,
+    headers: Mapping[str, str],
+    read_body: Callable[[int], bytes],
+) -> Answer:
+    if path == "/health":
+        return _text_answer(200, "ok\n")
+    if path == "/today":
+        return _today_answer(parts)
+    if path == "/ask":
+        return _ask_answer(parts, headers, read_body)
+    kind = _in_kind(path)
+    if kind is not None:
+        return _in_answer(parts, kind, query, headers, read_body)
+    return _answers_answer(parts, path)
+
+
+def _answer_authorized(
+    parts: Parts,
+    method: str,
+    path: str,
+    query: str,
+    headers: Mapping[str, str],
+    read_body: Callable[[int], bytes],
+) -> Answer:
+    allow = _allowed_methods(path)
+    if allow is None:
+        return _error(404, "not found")
+    if not _method_allowed(method, allow):
+        return _error(405, "method not allowed", (("Allow", allow),))
+    return _dispatch(parts, path, query, headers, read_body)
+
+
+def _answer_checked(
+    parts: Parts, method: str, target: str, headers: Mapping[str, str], read_body: Callable[[int], bytes]
+) -> Answer:
+    path, _, query = target.partition("?")
+    refusal = check_source(headers, parts.hosts)
+    if refusal is not None:
+        return _error(refusal.status, refusal.error)
+    if path == "/health" and method in ("GET", "HEAD"):
+        return _text_answer(200, "ok\n")
+    if not is_right_token(headers.get("authorization"), parts.token_hash):
+        return _error(401, "the token is missing or wrong", (("WWW-Authenticate", "Bearer"),))
+    wait_seconds = parts.limit.take(parts.clock())
+    if wait_seconds != 0:
+        return _error(429, "too many requests", (("Retry-After", str(wait_seconds)),))
+    return _answer_authorized(parts, method, path, query, headers, read_body)
+
+
 def answer(
     parts: Parts, method: str, target: str, headers: Mapping[str, str], read_body: Callable[[int], bytes]
 ) -> Answer:
@@ -101,7 +298,146 @@ def answer(
     JSON answers have JSON_TYPE and only ASCII characters, others written as \\u escapes. A half surrogate pair in a text
     answer is sent as "?". Every item that is kept is logged with id, kind and size, never with its name or content.
     """
-    raise NotImplementedError
+    try:
+        return _answer_checked(parts, method, target, headers, read_body)
+    except Exception:
+        log.exception("handling a request failed")
+        return _error(500, "internal error, see the log of the service")
+
+
+def _announced_length(headers: Mapping[str, str]) -> int | None:
+    value = headers.get("content-length")
+    if value is None or not value or not all("0" <= char <= "9" for char in value):
+        return None
+    stripped = value.lstrip("0") or "0"
+    if len(stripped) > 18:
+        return 10**18
+    return int(stripped)
+
+
+class _Handler(BaseHTTPRequestHandler):
+    timeout = SOCKET_TIMEOUT_SECONDS
+
+    def version_string(self) -> str:
+        return "home-inbox"
+
+    def log_message(self, format: str, *args: object) -> None:
+        return None
+
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        if message is None:
+            try:
+                message = self.responses[code][0]
+            except KeyError:
+                message = "error"
+        body = json.dumps({"error": message}, ensure_ascii=True).encode("utf-8")
+        if getattr(self, "request_version", "HTTP/0.9") == "HTTP/0.9":
+            self.request_version = (
+                "HTTP/1.0"  # for a line it cannot read, Python would send no status and no headers
+            )
+        self.send_response(code)
+        for name, value in COMMON_HEADERS:
+            self.send_header(name, value)
+        self.send_header("Content-Type", JSON_TYPE)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        self._handle_request()
+
+    def do_HEAD(self) -> None:
+        self._handle_request()
+
+    def do_POST(self) -> None:
+        self._handle_request()
+
+    def do_PUT(self) -> None:
+        self._handle_request()
+
+    def do_PATCH(self) -> None:
+        self._handle_request()
+
+    def do_DELETE(self) -> None:
+        self._handle_request()
+
+    def do_OPTIONS(self) -> None:
+        self._handle_request()
+
+    def _handle_request(self) -> None:
+        parts = cast("_Server", self.server).parts
+        headers: dict[str, str] = {}
+        for name, value in self.headers.items():
+            lowered = name.lower()
+            if lowered in headers:
+                headers[lowered] = f"{headers[lowered]}, {value}"
+            else:
+                headers[lowered] = value
+        body_read = False
+
+        def read_body(size: int) -> bytes:
+            nonlocal body_read
+            body_read = True
+            return self.rfile.read(size)
+
+        result = answer(parts, self.command, self.path, headers, read_body)
+        if not body_read:
+            self._discard_body(headers)
+        self._send_answer(result)
+
+    def _discard_body(self, headers: Mapping[str, str]) -> None:
+        length = _announced_length(headers)
+        if length is None or length <= 0:
+            return
+        deadline = time.monotonic() + DISCARD_SECONDS
+        remaining = length
+        try:
+            while remaining > 0:
+                time_left = deadline - time.monotonic()
+                if time_left <= 0:
+                    break
+                self.connection.settimeout(time_left)
+                try:
+                    chunk = self.rfile.read(min(8192, remaining))
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        finally:
+            with contextlib.suppress(OSError):
+                self.connection.settimeout(SOCKET_TIMEOUT_SECONDS)
+
+    def _send_answer(self, result: Answer) -> None:
+        self.send_response(result.status)
+        for name, value in COMMON_HEADERS:
+            self.send_header(name, value)
+        self.send_header("Content-Type", result.content_type)
+        self.send_header("Content-Length", str(len(result.body)))
+        for name, value in result.headers:
+            self.send_header(name, value)
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(result.body)
+
+
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, server_address: tuple[str, int], parts: Parts) -> None:
+        self.parts = parts
+        super().__init__(server_address, _Handler)
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        error = sys.exc_info()[1]
+        if isinstance(error, (ConnectionError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
 
 
 def make_server(parts: Parts, port: int) -> ThreadingHTTPServer:
@@ -124,4 +460,4 @@ def make_server(parts: Parts, port: int) -> ThreadingHTTPServer:
     traceback. Nothing about a request is logged here, not its address either: names can be in it. The "Server" header
     names no version of Python.
     """
-    raise NotImplementedError
+    return _Server((ADDRESS, port), parts)

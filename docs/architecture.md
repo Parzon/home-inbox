@@ -81,7 +81,8 @@ flowchart TB
   today --> sources & speech
   model --> speech
   model -->|type Post| outside
-  main --> model & sources & outside
+  main --> model & sources & outside & transcriber
+  transcriber -->|type Transcribe| processing
   config & store & processing & worker & filing & desk & sources & ideas & model & outside --> items
 ```
 
@@ -99,6 +100,7 @@ flowchart TB
 | `ideas` | The idea file, exactly as Flight Deck writes and reads it; count the open ones | `files`, `items` | writes files |
 | `filing` | Notes, attachments and the reading list, each safe to do twice | `files`, `items` | writes files |
 | `processing` | One item to its result: text, transcript or attachment, routed and filed | `router`, `filing`, `ideas`, `items`, `config` | takes functions |
+| `transcriber` | A voice note to text, by a program on this machine | `items`, `processing` | no |
 | `worker` | Which item is next, one worker at a time, when to retry, when to give up | `store`, `items` | takes functions |
 | `speech` | Text made fit to be read aloud | | yes |
 | `model` | One question to the language model, one short answer | `speech`, `outside`, `items` | takes a `post` function |

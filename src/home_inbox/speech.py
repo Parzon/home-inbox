@@ -1,7 +1,13 @@
 """Make text fit to be read aloud: no Markdown, no addresses, no line breaks, not too long."""
 
+import re
+
 SENTENCE_ENDS = ".!?।"
 """The marks that end a sentence. The last one is the danda of Hindi and Marathi."""
+
+_MARKDOWN_LINK = re.compile(r"\[([^\[\]]*)\]\(([^()\s]*)\)")
+_BARE_ADDRESS = re.compile(r"https?://\S*", re.IGNORECASE)
+_LINE_MARK = re.compile(r"^\s*(?:#+|>|-|\*|•|[0-9]+[.)])\s+")
 
 
 def speakable(text: str) -> str:
@@ -21,7 +27,20 @@ def speakable(text: str) -> str:
     So "## Milk\\n- *two* litres\\n- see https://a.example/x" gives "Milk. two litres. see a link", and text that has
     nothing to read gives "".
     """
-    raise NotImplementedError
+    cleaned = _MARKDOWN_LINK.sub(r"\1", text)
+    cleaned = _BARE_ADDRESS.sub("a link", cleaned)
+    lines: list[str] = []
+    for raw_line in cleaned.splitlines():
+        line = _LINE_MARK.sub("", raw_line, count=1)
+        line = " ".join(line.replace("*", "").replace("`", "").replace("_", " ").split())
+        if line:
+            lines.append(line)
+    spoken: list[str] = []
+    for index, line in enumerate(lines):
+        if index < len(lines) - 1 and line[-1] not in SENTENCE_ENDS + ":;,":
+            line += "."
+        spoken.append(line)
+    return " ".join(spoken)
 
 
 def shorten(text: str, most_characters: int) -> str:
@@ -32,4 +51,12 @@ def shorten(text: str, most_characters: int) -> str:
     followed by a space and leaves room for a "…", with that "…" added; when there is none of these either, the
     first `most_characters` - 1 characters and "…".
     """
-    raise NotImplementedError
+    if len(text) <= most_characters:
+        return text
+    for end in range(most_characters - 1, -1, -1):
+        if text[end] in SENTENCE_ENDS and end + 1 < len(text) and text[end + 1] == " ":
+            return text[: end + 1]
+    for cut in range(most_characters - 1, 0, -1):
+        if text[cut] == " ":
+            return text[:cut] + "…"
+    return text[: most_characters - 1] + "…"

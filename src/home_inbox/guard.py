@@ -4,6 +4,9 @@ The service listens on 127.0.0.1 behind `tailscale serve`, so every request seem
 tells them apart is the name they asked for, a mark that Tailscale sets, and the token (see `tokens`).
 """
 
+import math
+import threading
+from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
@@ -38,7 +41,7 @@ def allowed_hosts(port: int, extra_hosts: Iterable[str]) -> frozenset[str]:
     An extra host without a port means without a port: `tailscale serve` uses the standard one, which clients leave
     out.
     """
-    raise NotImplementedError
+    return frozenset({f"127.0.0.1:{port}", f"localhost:{port}", *extra_hosts})
 
 
 def check_source(headers: Mapping[str, str], hosts: frozenset[str]) -> Refusal | None:
@@ -51,7 +54,12 @@ def check_source(headers: Mapping[str, str], hosts: frozenset[str]) -> Refusal |
     second Host never slips through. The error says which rule was broken, in your own words, without repeating
     anything the request sent.
     """
-    raise NotImplementedError
+    host = headers.get("host")
+    if host is None or host.lower() not in {allowed.lower() for allowed in hosts}:
+        return Refusal(403, "the host is not allowed")
+    if FUNNEL_HEADER in headers:
+        return Refusal(403, "requests from the public internet are not allowed")
+    return None
 
 
 def check_size(headers: Mapping[str, str], most_bytes: int) -> Refusal | None:
@@ -63,7 +71,27 @@ def check_size(headers: Mapping[str, str], most_bytes: int) -> Refusal | None:
     A length of 0 is fine here. Leading zeros do not count, and a number with thousands of digits is too large, not an
     error. `headers` as in `check_source`.
     """
-    raise NotImplementedError
+    if "transfer-encoding" in headers:
+        return Refusal(411, "transfer-encoding is not allowed")
+    length = headers.get("content-length")
+    if length is None or not _digits_only(length):
+        return Refusal(411, "content-length is missing or not a number")
+    if _is_too_large(length, most_bytes):
+        return Refusal(413, f"the body is larger than {most_bytes} bytes")
+    return None
+
+
+def _digits_only(text: str) -> bool:
+    return bool(text) and all("0" <= char <= "9" for char in text)
+
+
+def _is_too_large(digits: str, most_bytes: int) -> bool:
+    # Compare as text so a length with thousands of digits never reaches int().
+    stripped = digits.lstrip("0") or "0"
+    limit = str(most_bytes)
+    if len(stripped) != len(limit):
+        return len(stripped) > len(limit)
+    return stripped > limit
 
 
 class RateLimit:
@@ -71,7 +99,14 @@ class RateLimit:
 
     def __init__(self, most: int, seconds: float) -> None:
         """`most` is at least 1 and `seconds` more than 0."""
-        raise NotImplementedError
+        if most < 1:
+            raise ValueError("most must be at least 1")
+        if seconds <= 0:
+            raise ValueError("seconds must be more than 0")
+        self._most = most
+        self._seconds = seconds
+        self._times: deque[float] = deque()
+        self._lock = threading.Lock()
 
     def take(self, now: float) -> int:
         """0 when a request at `now` may pass, which also counts it. Otherwise how long to wait, in whole seconds,
@@ -81,4 +116,12 @@ class RateLimit:
         when the oldest of the last `most` requests is exactly `seconds` old. `now` is in seconds from a clock that
         never goes back.
         """
-        raise NotImplementedError
+        with self._lock:
+            cutoff = now - self._seconds
+            while self._times and self._times[0] <= cutoff:
+                self._times.popleft()
+            if len(self._times) < self._most:
+                self._times.append(now)
+                return 0
+            wait_seconds = math.ceil(self._times[-self._most] + self._seconds - now)
+            return max(1, wait_seconds)

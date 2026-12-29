@@ -4,12 +4,17 @@ A phone gives up on a request after a while, and the model may need longer. So t
 answer is kept under it.
 """
 
+import json
 import logging
 import secrets
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
+
+from home_inbox.files import write_atomically
+from home_inbox.items import ITEM_ID, iso_time, parse_time
 
 THINKING = "thinking"
 READY = "ready"
@@ -55,7 +60,12 @@ class AnswerDesk:
         """`answer(question)` returns the answer or raises SourceError; it may take minutes. `now` returns the present
         time in UTC. `random_hex(n)` returns 2 * n hexadecimal digits in lower case. Nothing is read or written yet.
         """
-        raise NotImplementedError
+        self._folder = folder
+        self._answer = answer
+        self._now = now
+        self._random_hex = random_hex
+        self._lock = threading.Lock()
+        self._active: set[str] = set()
 
     def ask(self, question: str, wait_seconds: float) -> Reply:
         """Start answering, wait at most `wait_seconds`, and return the reply in the state it has then.
@@ -73,7 +83,24 @@ class AnswerDesk:
         Raises BusyError, without writing or calling anything, when MOST_AT_ONCE questions of this desk have not ended
         yet. A question ends when its `answer` has returned or raised and its file is written.
         """
-        raise NotImplementedError
+        reply_id, asked_at = self._reserve()
+        try:
+            self._write_record(reply_id, THINKING, THINKING_TEXT, asked_at)
+        except OSError:
+            with self._lock:
+                self._active.discard(reply_id)
+            raise
+        done = threading.Event()
+        holder: list[Reply] = [Reply(reply_id, THINKING, THINKING_TEXT)]
+        thread = threading.Thread(
+            target=self._answer_in_background,
+            args=(reply_id, question, asked_at, done, holder),
+            daemon=True,
+        )
+        thread.start()
+        if done.wait(wait_seconds):
+            return holder[0]
+        return Reply(reply_id, THINKING, THINKING_TEXT)
 
     def find(self, reply_id: str) -> Reply | None:
         """The reply with this id in its present state. None when there is none, when its file is damaged, and for
@@ -83,4 +110,92 @@ class AnswerDesk:
         returned as "failed" with INTERRUPTED_TEXT, and its file stays as it is. An OSError other than a missing file
         is passed on.
         """
-        raise NotImplementedError
+        if not ITEM_ID.fullmatch(reply_id):
+            return None
+        with self._lock:
+            in_progress = reply_id in self._active
+        record = self._read_record(reply_id)
+        if record is None:
+            return None
+        if record.state == THINKING and not in_progress:
+            return Reply(record.id, FAILED, INTERRUPTED_TEXT)
+        return record
+
+    def _reserve(self) -> tuple[str, str]:
+        with self._lock:
+            if len(self._active) >= MOST_AT_ONCE:
+                raise BusyError(f"{MOST_AT_ONCE} questions are already being answered")
+            reply_id, asked_at = self._new_id()
+            self._active.add(reply_id)
+            return reply_id, asked_at
+
+    def _new_id(self) -> tuple[str, str]:
+        moment = self._now()
+        asked_at = iso_time(moment)
+        utc_moment = moment.astimezone(UTC).replace(microsecond=0)
+        return f"{utc_moment.strftime('%Y%m%d-%H%M%S')}-{self._random_hex(6)}", asked_at
+
+    def _answer_in_background(
+        self,
+        reply_id: str,
+        question: str,
+        asked_at: str,
+        done: threading.Event,
+        holder: list[Reply],
+    ) -> None:
+        try:
+            text = self._answer(question)
+        except Exception:
+            log.exception("answer failed")
+            reply = Reply(reply_id, FAILED, FAILED_TEXT)
+        else:
+            reply = Reply(reply_id, READY, text)
+        holder[0] = reply
+        try:
+            self._write_record(reply_id, reply.state, reply.text, asked_at)
+        except OSError:
+            log.exception("writing the answer failed")
+        finally:
+            with self._lock:
+                self._active.discard(reply_id)
+            done.set()
+
+    def _path(self, reply_id: str) -> Path:
+        return self._folder / f"{reply_id}.json"
+
+    def _write_record(self, reply_id: str, state: str, text: str, asked_at: str) -> None:
+        record = {"id": reply_id, "state": state, "text": text, "asked_at": asked_at}
+        write_atomically(self._path(reply_id), (json.dumps(record, indent=2) + "\n").encode("utf-8"))
+
+    def _read_record(self, reply_id: str) -> Reply | None:
+        try:
+            content = self._path(reply_id).read_bytes()
+        except FileNotFoundError:
+            return None
+        return self._parse_record(content, reply_id)
+
+    def _parse_record(self, content: bytes, reply_id: str) -> Reply | None:
+        try:
+            record = json.loads(content)
+        except (ValueError, RecursionError):
+            return None
+        if not isinstance(record, dict) or set(record) != {"id", "state", "text", "asked_at"}:
+            return None
+        id_value = record["id"]
+        state_value = record["state"]
+        text_value = record["text"]
+        asked_at_value = record["asked_at"]
+        if (
+            not isinstance(id_value, str)
+            or not isinstance(state_value, str)
+            or not isinstance(text_value, str)
+            or not isinstance(asked_at_value, str)
+        ):
+            return None
+        if id_value != reply_id or state_value not in (THINKING, READY, FAILED):
+            return None
+        try:
+            parse_time(asked_at_value)
+        except ValueError:
+            return None
+        return Reply(id_value, state_value, text_value)

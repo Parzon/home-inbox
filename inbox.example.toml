@@ -25,6 +25,10 @@ time_zone = "Asia/Kolkata"        # "today" is the day here; the default is "UTC
 # briefings = "~/apps/briefing/outbox"
 # queues = "~/local-ai/queues"
 
+[speech]
+# The program that turns a voice note into text; it gets the file as its last argument. Without it voice notes wait.
+# transcribe = ["~/.local/bin/cpu-voice", "transcribe"]       # example
+
 # Rules, from top to bottom: the first one that fits decides. What fits no rule becomes a note.
 #   to       "ideas", "reading-list" or "notes"
 #   kind     "text", "link", "audio", "image" or "file"; left out means any
