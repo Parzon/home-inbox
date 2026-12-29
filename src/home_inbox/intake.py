@@ -50,7 +50,8 @@ def read_submission(kind: str, body: bytes, name: str) -> Submission:
       link                {"url": "...", "name": "..."}. The content is the URL as UTF-8, without white space around
                           it. It must be a web link, see below. `name` in the body may be absent; when it is there and
                           not blank after `clean_name`, it replaces the `name` from the address
-      audio, image, file  the bytes themselves, which must not be empty
+      audio, recording, image, file
+                          the bytes themselves, which must not be empty
 
     A web link starts with "http://" or "https://" in any mix of capitals, has a host, has no white space or control
     character inside, and at most MOST_URL_CHARACTERS characters.

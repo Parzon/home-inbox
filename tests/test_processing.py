@@ -109,3 +109,26 @@ def test_doing_it_twice_changes_nothing(make, tmp_path):
         before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
         assert make(content).process(sent) == first
         assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
+
+
+def test_a_recording_is_kept_and_not_transcribed(tmp_path):
+    """A meeting is not a voice note: no text is made of it, no note, and no rule sends it elsewhere."""
+
+    def never(*_):
+        raise AssertionError("a recording was transcribed")
+
+    from home_inbox.config import Rule
+    from home_inbox.items import Item
+    from home_inbox.processing import Places, Processor
+
+    places = Places(tmp_path / "notes", tmp_path / "ideas", tmp_path / "list", tmp_path / "recordings")
+    processor = Processor(
+        [Rule("notes", kind="recording", folder=tmp_path / "other")], places, lambda _: b"sound", never
+    )
+    when = datetime(2026, 12, 29, 10, 0, tzinfo=UTC)
+    item = Item("20261229-100000-0123456789ab", "recording", when, "d", 5, content_type="audio/x-m4a")
+    for _ in range(2):
+        path = tmp_path / "recordings/2026-12/20261229-100000-0123456789ab.m4a"
+        assert processor.process(item) == str(path) and path.read_bytes() == b"sound"
+    assert processor.missing_engine(item) is None
+    assert not (tmp_path / "notes").exists() and not (tmp_path / "other").exists()

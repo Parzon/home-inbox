@@ -24,6 +24,7 @@ time_zone = "Asia/Kolkata"        # "today" is the day here; the default is "UTC
 # ideas = "/opt/killer-projects/ideas"                # where Flight Deck keeps ideas
 # briefings = "~/apps/briefing/outbox"
 # queues = "~/local-ai/queues"
+# recordings = "~/home-inbox/recordings"              # meetings and calls, for a program such as meeting-notes
 
 [speech]
 # The program that turns a voice note into text; it gets the file as its last argument. Without it voice notes wait.

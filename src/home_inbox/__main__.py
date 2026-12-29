@@ -97,7 +97,10 @@ def assemble(config: Config, *, post: Post, transcribe: Transcribe | None = None
     return Service(
         store=store,
         processor=Processor(
-            config.rules, Places(paths.notes, paths.ideas, paths.reading_list), store.read_body, transcribe
+            config.rules,
+            Places(paths.notes, paths.ideas, paths.reading_list, paths.recordings),
+            store.read_body,
+            transcribe,
         ),
         desk=AnswerDesk(
             paths.data / "answers",

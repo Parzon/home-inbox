@@ -36,6 +36,7 @@ DEFAULT_PATHS: dict[str, str] = {
     "ideas": "/opt/killer-projects/ideas",
     "briefings": "~/apps/briefing/outbox",
     "queues": "~/local-ai/queues",
+    "recordings": "~/home-inbox/recordings",
 }
 
 
@@ -71,6 +72,7 @@ class Paths:
     ideas: Path
     briefings: Path
     queues: Path
+    recordings: Path = Path("recordings")
 
 
 @dataclass(frozen=True)
@@ -115,6 +117,7 @@ def _paths_from_values(values: dict[str, Path]) -> Paths:
         ideas=values["ideas"],
         briefings=values["briefings"],
         queues=values["queues"],
+        recordings=values["recordings"],
     )
 
 

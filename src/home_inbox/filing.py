@@ -21,11 +21,30 @@ ENDINGS = {
     "application/zip": ".zip",
     "text/plain": ".txt",
     "text/csv": ".csv",
+    "audio/mp4": ".m4a",
+    "audio/x-m4a": ".m4a",
+    "audio/m4a": ".m4a",
+    "audio/mpeg": ".mp3",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
 }
 """The ending of a file by its content type."""
 
 KNOWN_ENDINGS = frozenset(
-    {*ENDINGS.values(), ".jpeg", ".tiff", ".md", ".docx", ".xlsx", ".pptx", ".epub", ".mov", ".mp4"}
+    {
+        *ENDINGS.values(),
+        ".jpeg",
+        ".tiff",
+        ".md",
+        ".docx",
+        ".xlsx",
+        ".pptx",
+        ".epub",
+        ".mov",
+        ".mp4",
+        ".aac",
+        ".caf",
+    }
 )
 """The endings that may be taken from a client's file name."""
 
@@ -87,6 +106,14 @@ def file_attachment(folder: Path, item: Item, content: bytes) -> Path:
     attachment = f"{item.id}{ending_for(item)}"
     create_once(_month_folder(folder, item) / attachment, content)
     return file_note(folder, item, "", attachment=attachment)
+
+
+def file_recording(folder: Path, item: Item, content: bytes) -> Path:
+    """Put a recording at "FOLDER/YYYY-MM/ID.m4a" (the ending as in `ending_for`) and return the path. No note is made,
+    and nothing is done when the file is there already."""
+    path = _month_folder(folder, item) / f"{item.id}{ending_for(item)}"
+    create_once(path, content)
+    return path
 
 
 def first_link(text: str) -> str | None:
