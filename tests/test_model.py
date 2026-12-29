@@ -18,7 +18,7 @@ def reply(content):
 
 def test_the_request_has_no_tools_and_little_thinking():
     assert build_request("क्यों?") == {
-        "model": "glimmer",
+        "model": "local",
         "messages": [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": "क्यों?"}],
         "max_tokens": MOST_TOKENS,
         "reasoning_effort": "low",
