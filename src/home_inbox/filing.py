@@ -4,9 +4,12 @@ Every name follows from the item, so doing it again finds what is there and leav
 one that writes the reading list.
 """
 
+import json
+import re
 from pathlib import Path
 
-from home_inbox.items import Item
+from home_inbox.files import create_once, write_atomically
+from home_inbox.items import Item, iso_time
 
 ENDINGS = {
     "image/jpeg": ".jpg",
@@ -34,7 +37,10 @@ def ending_for(item: Item) -> str:
     and white space around it. Otherwise the ending of its name (the last "." and what follows, in lower case) when
     that is in KNOWN_ENDINGS. Otherwise ".bin".
     """
-    raise NotImplementedError
+    content_type = item.content_type.split(";", 1)[0].strip().lower()
+    if content_type in ENDINGS:
+        return ENDINGS[content_type]
+    return _ending_from_name(item.name)
 
 
 def file_note(folder: Path, item: Item, text: str, *, attachment: str = "") -> Path:
@@ -58,7 +64,18 @@ def file_note(folder: Path, item: Item, text: str, *, attachment: str = "") -> P
     Missing folders are created. A note that exists is left as it is, because the owner may have changed it. An
     OSError is passed on, and leaves no note.
     """
-    raise NotImplementedError
+    lines = ["---", f"id: {item.id}", f"kind: {item.kind}", f"received: {iso_time(item.received_at)}"]
+    if item.name:
+        lines.append(f"name: {json.dumps(item.name, ensure_ascii=False)}")
+    if attachment:
+        lines.append(f"file: {attachment}")
+    lines.append("---")
+    header = "\n".join(lines) + "\n"
+    body = text.strip()
+    content = header if not body else f"{header}\n{body}\n"
+    path = _month_folder(folder, item) / f"{item.id}.md"
+    create_once(path, content.encode("utf-8"))
+    return path
 
 
 def file_attachment(folder: Path, item: Item, content: bytes) -> Path:
@@ -67,7 +84,9 @@ def file_attachment(folder: Path, item: Item, content: bytes) -> Path:
 
     The note comes last, so a note never names a file that is not there. Files that exist are left as they are.
     """
-    raise NotImplementedError
+    attachment = f"{item.id}{ending_for(item)}"
+    create_once(_month_folder(folder, item) / attachment, content)
+    return file_note(folder, item, "", attachment=attachment)
 
 
 def first_link(text: str) -> str | None:
@@ -78,7 +97,11 @@ def first_link(text: str) -> str | None:
     are there, and ")" too when the link has no "(" in it. If nothing is left after the slashes, it was no link, and
     the search goes on.
     """
-    raise NotImplementedError
+    for match in _LINK_PATTERN.finditer(text):
+        candidate = _trim_link(match.group(0))
+        if len(candidate) > len(match.group(1)):
+            return candidate
+    return None
 
 
 def add_to_reading_list(path: Path, item: Item, text: str) -> None:
@@ -97,4 +120,60 @@ def add_to_reading_list(path: Path, item: Item, text: str) -> None:
     for byte and in order, also lines that are not JSON or not UTF-8; only a missing newline at its end is added. A
     missing file or folder is created. An OSError is passed on, and leaves the old list.
     """
-    raise NotImplementedError
+    try:
+        existing = path.read_bytes()
+    except FileNotFoundError:
+        existing = b""
+    if _has_id(existing, item.id):
+        return
+    content = existing
+    if content and not content.endswith(b"\n"):
+        content += b"\n"
+    write_atomically(path, content + _reading_line(item, text))
+
+
+_LINK_PATTERN = re.compile(r"(?i)(https?://)\S*")
+
+
+def _ending_from_name(name: str) -> str:
+    if "." not in name:
+        return ".bin"
+    ending = "." + name.rsplit(".", 1)[1].lower()
+    return ending if ending in KNOWN_ENDINGS else ".bin"
+
+
+def _month_folder(folder: Path, item: Item) -> Path:
+    return folder / iso_time(item.received_at)[:7]
+
+
+def _trim_link(candidate: str) -> str:
+    while candidate and (candidate[-1] in ".,;:!?\"'>" or (candidate[-1] == ")" and "(" not in candidate)):
+        candidate = candidate[:-1]
+    return candidate
+
+
+def _has_id(existing: bytes, item_id: str) -> bool:
+    for raw_line in existing.split(b"\n"):
+        try:
+            parsed = json.loads(raw_line.decode("utf-8"))
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(parsed, dict) and parsed.get("id") == item_id:
+            return True
+    return False
+
+
+def _reading_line(item: Item, text: str) -> bytes:
+    if item.kind == "link":
+        url: str | None = text
+        entry_text = item.name
+    else:
+        url = first_link(text)
+        entry_text = text
+    record: dict[str, str | None] = {
+        "id": item.id,
+        "added": iso_time(item.received_at),
+        "url": url,
+        "text": entry_text,
+    }
+    return (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8")
