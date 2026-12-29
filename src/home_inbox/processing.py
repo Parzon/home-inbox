@@ -8,8 +8,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from home_inbox.config import Rule
-from home_inbox.items import Item
+from home_inbox.config import IDEAS, READING_LIST, Rule
+from home_inbox.filing import add_to_reading_list, file_attachment, file_note
+from home_inbox.ideas import save_idea
+from home_inbox.items import Item, PermanentError
+from home_inbox.router import find_route
 
 type Transcribe = Callable[[bytes, str], str]
 """transcribe(audio, content_type): the text that was spoken. Raises TemporaryError when it may work later, such as
@@ -42,7 +45,9 @@ class Processor:
         """What has to be set up before this item can be worked on, in words for the owner, or None when nothing is
         missing. Only the kind "audio" needs something, and only while `transcribe` is None. Reads and writes nothing.
         """
-        raise NotImplementedError
+        if item.kind == "audio" and self.transcribe is None:
+            return "no transcription engine is set up"
+        return None
 
     def process(self, item: Item) -> str:
         """File the item and return where it went: the path of the note, of the idea or of the reading list as text.
@@ -62,4 +67,36 @@ class Processor:
         blank, and when an audio item comes while `transcribe` is None. Errors of `transcribe` and an OSError are
         passed on.
         """
-        raise NotImplementedError
+        content = self._read_body(item)
+        route = find_route(self.rules, item.kind, self._text_of(item, content))
+        if item.kind in ("image", "file"):
+            return str(file_attachment(route.folder or self.places.notes, item, content))
+        if route.to == IDEAS:
+            return str(save_idea(self.places.ideas, route.text, item.received_at))
+        if route.to == READING_LIST:
+            add_to_reading_list(self.places.reading_list, item, route.text)
+            return str(self.places.reading_list)
+        return str(file_note(route.folder or self.places.notes, item, route.text))
+
+    def _read_body(self, item: Item) -> bytes:
+        try:
+            return self.read_body(item.id)
+        except KeyError as error:
+            raise PermanentError("the content is gone") from error
+
+    def _text_of(self, item: Item, content: bytes) -> str:
+        if item.kind in ("text", "link"):
+            try:
+                return content.decode("utf-8")
+            except UnicodeDecodeError as error:
+                raise PermanentError("the content is not UTF-8") from error
+        if item.kind == "audio":
+            if self.transcribe is None:
+                raise PermanentError("no transcription engine is set up")
+            text = self.transcribe(content, item.content_type)
+            if not text.strip():
+                raise PermanentError("the transcript is blank")
+            return text
+        if item.kind in ("image", "file"):
+            return ""
+        raise PermanentError(f"unknown kind: {item.kind}")
