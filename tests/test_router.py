@@ -59,3 +59,25 @@ def test_everything_else_is_a_note():
 def test_the_first_rule_that_fits_wins():
     rules = (Rule("notes", kind="text", folder=Path("/all")), Rule("ideas", word="idea"))
     assert find_route(rules, "text", "idea: x") == Route("notes", "idea: x", Path("/all"))
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "IDEA A lamp that shows when the bread is ready.",
+        "Idea a kettle that whistles a song.",
+        "Idea <unk> Paint the garden shed green.",
+        "Okay, I have an idea. A lamp.",
+        "New idea a lamp",
+    ],
+)
+def test_a_spoken_idea_is_never_lost(said):
+    rules = [Rule("ideas", word="idea"), Rule("reading-list", word="read")]
+    assert find_route(rules, "audio", said) == Route("ideas", said)
+    assert find_route(rules, "text", said).to == "notes"
+
+
+def test_other_spoken_words_still_need_a_pause():
+    rules = [Rule("ideas", word="idea"), Rule("reading-list", word="read")]
+    for said in ("Read the meter tomorrow", "The idea of the film was good", "Ideas are cheap", "", "Okay"):
+        assert find_route(rules, "audio", said).to == "notes"

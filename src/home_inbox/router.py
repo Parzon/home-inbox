@@ -4,11 +4,16 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from home_inbox.config import NOTES, Rule
+from home_inbox.config import IDEAS, NOTES, Rule
 
 TYPED_MARKS = ":"
 SPOKEN_MARKS = ":,."
 """What may stand after the first word. A transcript has a comma or a full stop where the speaker paused."""
+
+LEAD_INS = frozenset(
+    {"a", "an", "another", "got", "had", "have", "i", "i've", "my", "new", "ok", "okay", "one", "so"}
+)
+"""Words that may come before "idea" when somebody speaks: "Okay, I have an idea"."""
 
 
 @dataclass(frozen=True)
@@ -53,6 +58,17 @@ def split_first_word(text: str, marks: str) -> tuple[str, str] | None:
     return text[start:end], rest
 
 
+def speaks_of(text: str, word: str) -> bool:
+    """Whether a transcript begins with `word`, with or without a pause after it, and after nothing but LEAD_INS."""
+    for spoken in text.split():
+        bare = spoken.strip(".,:;!?-<>\"'").casefold()
+        if bare == word.casefold():
+            return True
+        if bare not in LEAD_INS:
+            return False
+    return False
+
+
 def find_route(rules: Sequence[Rule], kind: str, text: str) -> Route:
     """The route of a thing of this `kind` whose text is `text`: what was typed, the address of a link, the transcript
     of a voice note, "" for an image or a file.
@@ -60,6 +76,9 @@ def find_route(rules: Sequence[Rule], kind: str, text: str) -> Route:
     The first rule that fits decides. A rule fits when its `kind` is None or this kind, and its `word` is None or
     equal to the first word of the text, both casefolded. The first word is that of `split_first_word`, with
     SPOKEN_MARKS for the kind "audio" and TYPED_MARKS for all others.
+
+    A voice note that leads to IDEAS needs no mark, see `speaks_of`: half of the transcripts have none, and a note in the
+    idea box costs nothing while a lost idea does. Its text is then kept whole.
 
     When the rule has a word, the Route's text is what follows the mark; otherwise it is `text` unchanged. Without a
     fitting rule the route is NOTES, with `text` unchanged and no folder.
@@ -71,7 +90,8 @@ def find_route(rules: Sequence[Rule], kind: str, text: str) -> Route:
             continue
         if rule.word is None:
             return Route(rule.to, text, rule.folder)
-        if parts is None or rule.word.casefold() != parts[0].casefold():
-            continue
-        return Route(rule.to, parts[1], rule.folder)
+        if parts is not None and rule.word.casefold() == parts[0].casefold():
+            return Route(rule.to, parts[1], rule.folder)
+        if kind == "audio" and rule.to == IDEAS and speaks_of(text, rule.word):
+            return Route(rule.to, text.strip(), rule.folder)
     return Route(NOTES, text)
