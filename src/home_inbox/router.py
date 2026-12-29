@@ -1,0 +1,51 @@
+"""Where a thing belongs: the first rule that fits its kind and its first word."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from home_inbox.config import Rule
+
+TYPED_MARKS = ":"
+SPOKEN_MARKS = ":,."
+"""What may stand after the first word. A transcript has a comma or a full stop where the speaker paused."""
+
+
+@dataclass(frozen=True)
+class Route:
+    """Where a thing goes (`to` is one of DESTINATIONS) and the text to file there.
+
+    `folder` is the rule's own folder for notes, None for the usual one.
+    """
+
+    to: str
+    text: str
+    folder: Path | None = None
+
+
+def split_first_word(text: str, marks: str) -> tuple[str, str] | None:
+    """The first word of `text` and what follows its mark, or None when `text` does not begin like "word: more".
+
+    After any white space at the beginning comes the word: one or more characters that are neither white space nor
+    one of `marks`. Then any white space, one character of `marks`, and the rest, which is returned without white
+    space around it. None when there is no mark right there, or nothing but white space after it.
+
+        split_first_word("Idea : a lamp ", ":")   gives ("Idea", "a lamp")
+        split_first_word("two words: x", ":")     gives None
+        split_first_word("Idea, a lamp.", ":,.")  gives ("Idea", "a lamp.")
+    """
+    raise NotImplementedError
+
+
+def find_route(rules: Sequence[Rule], kind: str, text: str) -> Route:
+    """The route of a thing of this `kind` whose text is `text`: what was typed, the address of a link, the transcript
+    of a voice note, "" for an image or a file.
+
+    The first rule that fits decides. A rule fits when its `kind` is None or this kind, and its `word` is None or
+    equal to the first word of the text, both casefolded. The first word is that of `split_first_word`, with
+    SPOKEN_MARKS for the kind "audio" and TYPED_MARKS for all others.
+
+    When the rule has a word, the Route's text is what follows the mark; otherwise it is `text` unchanged. Without a
+    fitting rule the route is NOTES, with `text` unchanged and no folder.
+    """
+    raise NotImplementedError
