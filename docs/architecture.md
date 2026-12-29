@@ -80,8 +80,9 @@ flowchart TB
   store & desk & ideas & tokens --> files
   today --> sources & speech
   model --> speech
+  model -->|type Post| outside
   main --> model & sources & outside
-  web & store & processing & worker & filing & desk & sources & ideas & model & outside --> items
+  config & store & processing & worker & filing & desk & sources & ideas & model & outside --> items
 ```
 
 | Module | One job | Needs | Pure? |
@@ -89,10 +90,10 @@ flowchart TB
 | `items` | The `Item` type, its kinds and states, the errors a step can end with, times as text | | yes |
 | `files` | Write a file so that it is complete or absent, also after a power cut | | no |
 | `outside` | The one real door to the outside: POST JSON to a local address with a time limit | `items` | no |
-| `config` | Load and check `inbox.toml` | | yes, given the text |
+| `config` | Load and check `inbox.toml` | `items` | yes, given the text |
 | `tokens` | Make a token, keep only its hash, compare in constant time | `files` | takes a source of randomness |
 | `guard` | Who may ask, how large, how often | | yes, given the time |
-| `intake` | Turn the body of a request into checked content, or say what is wrong with it | `items` | yes |
+| `intake` | Turn the body of a request into checked content, or say what is wrong with it | | yes |
 | `store` | The only writer of items: save once, list, change a record | `files`, `items` | writes files |
 | `router` | Kind and leading word to a destination | `config` | yes |
 | `ideas` | The idea file, exactly as Flight Deck writes and reads it; count the open ones | `files`, `items` | writes files |
@@ -100,11 +101,11 @@ flowchart TB
 | `processing` | One item to its result: text, transcript or attachment, routed and filed | `router`, `filing`, `ideas`, `items`, `config` | takes functions |
 | `worker` | Which item is next, one worker at a time, when to retry, when to give up | `store`, `items` | takes functions |
 | `speech` | Text made fit to be read aloud | | yes |
-| `model` | One question to the language model, one short answer | `speech`, `items` | takes a `post` function |
+| `model` | One question to the language model, one short answer | `speech`, `outside`, `items` | takes a `post` function |
 | `desk` | Wait for an answer until a deadline, finish it in the background, keep it | `files`, `items` | takes functions |
 | `sources` | What the night queues did, what the briefing found | `items` | reads files |
 | `today` | The day as a few sentences, whatever is missing | `sources`, `speech` | takes functions |
-| `web` | HTTP: paths, statuses, the server on 127.0.0.1 | `guard`, `tokens`, `intake`, `store`, `desk`, `items` | takes functions |
+| `web` | HTTP: paths, statuses, the server on 127.0.0.1 | `guard`, `tokens`, `intake`, `store`, `desk` | takes functions |
 | `__main__` | Command line: `serve`, `work-once`, `new-token`, `check-config`; the one place that puts the parts together | all of the above | no |
 
 ## Level 4: Code
