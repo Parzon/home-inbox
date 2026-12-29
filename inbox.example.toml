@@ -1,0 +1,50 @@
+# Settings of the home inbox.
+#
+# Copy this file to inbox.toml and edit the copy. Check it with
+#   python -m home_inbox check-config
+# Every line that starts with "# " and a setting shows its default value, unless it says "example".
+
+[server]
+# port = 9950
+time_zone = "Asia/Kolkata"        # "today" is the day here; the default is "UTC"
+
+# Names under which the inbox is reached besides 127.0.0.1 and localhost. With `tailscale serve` that is the
+# machine's name without a port. Any other name is refused.
+# extra_hosts = ["my-server.my-network.ts.net"]       # example
+
+# Only an address on this machine is accepted.
+# model_url = "http://127.0.0.1:9931"
+
+[paths]
+# "~/" is your home folder. Other relative paths start at the folder of this file.
+# data = "~/.local/share/home-inbox"                  # what was sent, and late answers
+# token = "~/.config/home-inbox/token"                # only the hash of the token; never inside a repository
+# notes = "~/home-inbox/notes"
+# reading_list = "~/home-inbox/reading-list.jsonl"    # one JSON object per line, for The Briefing
+# ideas = "/opt/killer-projects/ideas"                # where Flight Deck keeps ideas
+# briefings = "~/apps/briefing/outbox"
+# queues = "~/local-ai/queues"
+
+# Rules, from top to bottom: the first one that fits decides. What fits no rule becomes a note.
+#   to       "ideas", "reading-list" or "notes"
+#   kind     "text", "link", "audio", "image" or "file"; left out means any
+#   word     the first word, followed by a colon. In a voice note a comma or a full stop will do: "Idea, a lamp."
+#   folder   only with to = "notes": another folder for these notes
+# A rule needs a kind, a word or both. Pictures and files have no text, so they can only go to notes.
+
+[[rule]]
+word = "idea"
+to = "ideas"
+
+[[rule]]
+word = "read"
+to = "reading-list"
+
+[[rule]]
+kind = "link"
+to = "reading-list"
+
+# [[rule]]                        # example: "recipe: dal with spinach"
+# word = "recipe"
+# to = "notes"
+# folder = "~/home-inbox/recipes"
