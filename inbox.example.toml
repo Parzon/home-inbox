@@ -33,6 +33,7 @@ time_zone = "Asia/Kolkata"        # "today" is the day here; the default is "UTC
 #   to       "ideas", "reading-list" or "notes"
 #   kind     "text", "link", "audio", "image" or "file"; left out means any
 #   word     the first word, followed by a colon. In a voice note a comma or a full stop will do: "Idea, a lamp."
+#            A spoken idea needs neither: "Okay, new idea a lamp".
 #   folder   only with to = "notes": another folder for these notes
 # A rule needs a kind, a word or both. Pictures and files have no text, so they can only go to notes.
 
